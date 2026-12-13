@@ -136,27 +136,98 @@ function App() {
 
   const [currentWeekStart, setCurrentWeekStart] = useState(getThisWeekMonday());
 
-  const vendors = [
-    'DONGWON INDUSTRY', 'KANGNAM MACHINE INDUSTRY', 'SWIC', 
+  const DEFAULT_VENDORS = [
+    'DONGWON INDUSTRY', 'KANGNAM MACHINE INDUSTRY', 'SWIC',
     'HSG PEARL SHELL', 'HSG HEAVY INDUSTRY', 'KUMKWANG HEAVY INDUSTRY', 'DOWOO INDUSTRY', 'SAMWON TECHNO'
   ];
-  
-  const vendorStyles = {
+
+  const DEFAULT_VENDOR_STYLES = {
     'DONGWON INDUSTRY': { bg: '#e0f2fe', border: '#0284c7', text: '#0369a1', excelBg: '#E0F2FE' },
     'KANGNAM MACHINE INDUSTRY': { bg: '#ecfdf5', border: '#059669', text: '#047857', excelBg: '#ECFDF5' },
     'SWIC': { bg: '#fef3c7', border: '#d97706', text: '#b45309', excelBg: '#FEF3C7' },
     'HSG PEARL SHELL': { bg: '#f3e8ff', border: '#9333ea', text: '#7e22ce', excelBg: '#F3E8FF' },
     'HSG HEAVY INDUSTRY': { bg: '#fae8ff', border: '#c084fc', text: '#a855f7', excelBg: '#FAE8FF' },
     'KUMKWANG HEAVY INDUSTRY': { bg: '#fee2e2', border: '#dc2626', text: '#b91c1c', excelBg: '#FEE2E2' },
-    'DOWOO INDUSTRY': { bg: '#ccfbf1', border: '#0d9488', text: '#0f766e', excelBg: '#CCFBF1' },
-    'SAMWON TECHNO': { bg: '#fef6ee', border: '#ea580c', text: '#c2410c', excelBg: '#FEF6EE' },
+    'DOWOO INDUSTRY': { bg: '#e0e7ff', border: '#4f46e5', text: '#3730a3', excelBg: '#E0E7FF' },
+    'SAMWON TECHNO': { bg: '#fef6ee', border: '#ea580c', text: '#c2410c', excelBg: '#FEF6EE' }
   };
 
-  const projects = [
-    'NAKILAT', 'NYK', 'EVALEND', 'CMA CGM', 'RELIANCE', 'DYNAGAS', 'MOL', 
+  const DEFAULT_PROJECTS = [
+    'NAKILAT', 'NYK', 'EVALEND', 'CMA CGM', 'RELIANCE', 'DYNAGAS', 'MOL',
     'NYK VLAC', 'PRUS MARINE', 'RELIANCE SOLVANG', 'YANG MING ONE', 'PANTHEON', 'PRIMAVERA',
     'ONE', 'BENELUX', 'JAGUAR', 'TSAKOS', 'PIL', 'CARDIFF', 'KSS', 'HAYFIN', 'LATGAS', 'PT AEP'
   ];
+
+  const [vendorList, setVendorList] = useState(() =>
+    DEFAULT_VENDORS.map(name => ({ name, hidden: false }))
+  );
+  const [vendorStyles, setVendorStyles] = useState(DEFAULT_VENDOR_STYLES);
+  const [projectList, setProjectList] = useState(() =>
+    DEFAULT_PROJECTS.map(name => ({ name, hidden: false }))
+  );
+
+  // Supabase master_settings에서 기준정보 불러오기
+  useEffect(() => {
+    const fetchMasterSettings = async () => {
+      const { data, error } = await supabase
+        .from('master_settings')
+        .select('data')
+        .eq('id', 'config')
+        .single();
+
+      if (error) {
+        console.error('기준정보 불러오기 실패:', error);
+        return;
+      }
+
+      const saved = data?.data || {};
+
+      if (Array.isArray(saved.vendors) && saved.vendors.length > 0) {
+        setVendorList(saved.vendors);
+      }
+      if (saved.vendorStyles && typeof saved.vendorStyles === 'object') {
+        setVendorStyles(prev => ({ ...prev, ...saved.vendorStyles }));
+      }
+      if (Array.isArray(saved.projects) && saved.projects.length > 0) {
+        setProjectList(saved.projects);
+      }
+    };
+
+    fetchMasterSettings();
+  }, []);
+
+  // 변경된 기준정보를 Supabase에 저장하는 공통 함수
+  const saveMasterSettings = async (nextVendors, nextStyles, nextProjects) => {
+    const payload = {
+      vendors: nextVendors ?? vendorList,
+      vendorStyles: nextStyles ?? vendorStyles,
+      projects: nextProjects ?? projectList,
+    };
+
+    const { error } = await supabase
+      .from('master_settings')
+      .upsert({
+        id: 'config',
+        data: payload,
+        updated_at: new Date().toISOString(),
+      });
+
+    if (error) {
+      console.error('기준정보 저장 실패:', error);
+      alert('DB 저장 중 오류가 발생했습니다. 콘솔을 확인해 주세요.');
+    }
+  };
+
+  // 기존 화면에서 그대로 쓰는 활성화된 협력사 / 프로젝트 배열
+  const vendors = vendorList.filter(v => !v.hidden).map(v => v.name);
+  const projects = projectList.filter(p => !p.hidden).map(p => p.name);
+
+  // 관리자 잠금 해제 및 입력 상태
+  const ADMIN_PIN = '6070'; // ← 원하시는 비밀번호로 언제든 바꾸세요!
+  const [isManageUnlocked, setIsManageUnlocked] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [newVendorName, setNewVendorName] = useState('');
+  const [newProjectName, setNewProjectName] = useState('');
 
   const shipNumbers = [
     '3398', '3399', '3400', '3401', '3441', '3442', '3443', '3444', '3446', '3447', 
@@ -321,14 +392,22 @@ function App() {
 
     workbookXml += `</Workbook>`;
 
+const startShort = weekDays?.[0]?.dateStr ? weekDays[0].dateStr.slice(5) : '';
+    const endShort = weekDays?.[6]?.dateStr ? weekDays[6].dateStr.slice(5) : '';
+    const dateRange = startShort && endShort ? `${startShort} ~ ${endShort}` : '';
+
+    const fileName = dateRange
+      ? `Weekly_Inspection_Schedule_${dateRange}.xls`
+      : 'Weekly_Inspection_Schedule.xls';
     const blob = new Blob([workbookXml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `Weekly_Inspection_Schedule.xls`;
+    link.download = fileName;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-  };
+    URL.revokeObjectURL(link.href);
+  };  
 
   const handlePdfDownload = () => {
     const printElement = document.getElementById('print-target-area');
@@ -449,9 +528,9 @@ function App() {
           <button style={styles.enterButton} onClick={() => setIsLoggedIn(true)}>
             입장하기
           </button>
-          <div style={styles.footer}>
+<div style={styles.footer}>
             CHS Quality Inspection Schedule System<br />
-            Developed by EJ.Lee
+            <span style={{ opacity: 0.45 }}>Developed by EJ.Lee</span>
           </div>
         </div>
       </div>
@@ -491,7 +570,12 @@ function App() {
             >
               📊 관리자 현황판
             </div>
-            <div style={styles.navItem}>⚙️ 등록 정보 관리</div>
+            <div
+            style={{ ...styles.navItem, backgroundColor: currentTab === 'manage' ? 'rgba(255,255,255,0.15)' : 'transparent' }}
+            onClick={() => setCurrentTab('manage')}
+          >
+            ⚙️ 등록 정보 관리
+          </div>
           </nav>
         </div>
         
@@ -511,7 +595,181 @@ function App() {
       </aside>
 
       <main style={styles.contentArea}>
-        {currentTab === 'register' ? (
+        {currentTab === 'manage' ? (
+          <div style={{ padding: '10px' }}>
+            <header style={styles.topHeader}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '1.2rem' }}>⚙️</span>
+                <h2 style={{ margin: 0, fontSize: '1.2rem', color: '#222' }}>등록 정보 관리</h2>
+              </div>
+              {isManageUnlocked && (
+                <button
+                  onClick={() => { setIsManageUnlocked(false); setPinInput(''); }}
+                  style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid #d1d5db', backgroundColor: '#fff', cursor: 'pointer', fontSize: '0.85rem' }}
+                >
+                  🔒 잠그기
+                </button>
+              )}
+            </header>
+
+            {!isManageUnlocked ? (
+              <div style={{ maxWidth: '360px', margin: '80px auto', padding: '32px', backgroundColor: '#fff', borderRadius: '12px', boxShadow: '0 2px 8px rgba(0,0,0,0.06)', textAlign: 'center' }}>
+                <div style={{ fontSize: '2rem', marginBottom: '12px' }}>🔐</div>
+                <h3 style={{ margin: '0 0 8px 0', color: '#1f2937' }}>관리자 전용 메뉴</h3>
+                <p style={{ margin: '0 0 20px 0', fontSize: '0.85rem', color: '#6b7280' }}>비밀번호를 입력해야 기준 정보를 수정할 수 있습니다.</p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (pinInput === ADMIN_PIN) {
+                      setIsManageUnlocked(true);
+                    } else {
+                      alert('비밀번호가 일치하지 않습니다.');
+                      setPinInput('');
+                    }
+                  }}
+                  style={{ display: 'flex', gap: '8px' }}
+                >
+                  <input
+                    type="password"
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value)}
+                    placeholder="비밀번호 입력"
+                    style={{ flex: 1, padding: '10px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '0.95rem' }}
+                  />
+                  <button
+                    type="submit"
+                    style={{ padding: '10px 18px', borderRadius: '6px', border: 'none', backgroundColor: '#1b4332', color: '#fff', fontWeight: 'bold', cursor: 'pointer' }}
+                  >
+                    확인
+                  </button>
+                </form>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginTop: '16px' }}>
+                {/* 협력사 관리 카드 */}
+                <div style={{ backgroundColor: '#fff', padding: '20px', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.05)' }}>
+                  <h3 style={{ margin: '0 0 14px 0', fontSize: '1rem', color: '#111827' }}>🏢 협력사 목록 및 대표 색상 관리</h3>
+                  <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+                    <input
+                      type="text"
+                      value={newVendorName}
+                      onChange={(e) => setNewVendorName(e.target.value)}
+                      placeholder="새 협력사명 (예: HYUNDAI MIPO)"
+                      style={{ flex: 1, padding: '8px 10px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '0.85rem' }}
+                    />
+                    <button
+                      onClick={async () => {
+                        const name = newVendorName.trim().toUpperCase();
+                        if (!name) return;
+                        if (vendorList.some(v => v.name === name)) return alert('이미 등록된 협력사입니다.');
+                        const updatedVendors = [...vendorList, { name, hidden: false }];
+                        const updatedStyles = {
+                          ...vendorStyles,
+                          [name]: { bg: '#f1f5f9', border: '#475569', text: '#334155', excelBg: '#F1F5F9' }
+                        };
+                        setVendorList(updatedVendors);
+                        setVendorStyles(updatedStyles);
+                        setNewVendorName('');
+                        await saveMasterSettings(updatedVendors, updatedStyles, projectList);
+                      }}
+                      style={{ padding: '8px 14px', borderRadius: '6px', border: 'none', backgroundColor: '#1b4332', color: '#fff', fontSize: '0.85rem', cursor: 'pointer' }}
+                    >
+                      + 추가
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '460px', overflowY: 'auto' }}>
+                    {vendorList.map((v, idx) => {
+                      const st = vendorStyles[v.name] || { bg: '#f3f4f6', border: '#6b7280', text: '#374151', excelBg: '#F3F4F6' };
+                      return (
+                        <div key={v.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', borderRadius: '8px', border: '1px solid #e5e7eb', opacity: v.hidden ? 0.5 : 1, backgroundColor: v.hidden ? '#f9fafb' : '#fff' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            <input
+                              type="color"
+                              value={st.border}
+                              title="대표 색상 변경"
+                              onChange={async (e) => {
+                                const hex = e.target.value;
+                                const updatedStyles = {
+                                  ...vendorStyles,
+                                  [v.name]: { bg: `${hex}18`, border: hex, text: hex, excelBg: `${hex}22` }
+                                };
+                                setVendorStyles(updatedStyles);
+                                await saveMasterSettings(vendorList, updatedStyles, projectList);
+                              }}
+                              style={{ width: '26px', height: '26px', border: 'none', background: 'none', cursor: 'pointer' }}
+                            />
+                            <span style={{ fontSize: '0.85rem', fontWeight: '600', color: st.text, textDecoration: v.hidden ? 'line-through' : 'none' }}>
+                              {v.name}
+                            </span>
+                          </div>
+                          <button
+                            onClick={async () => {
+                              const updated = vendorList.map((item, i) => i === idx ? { ...item, hidden: !item.hidden } : item);
+                              setVendorList(updated);
+                              await saveMasterSettings(updated, vendorStyles, projectList);
+                            }}
+                            style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #d1d5db', backgroundColor: v.hidden ? '#ecfdf5' : '#fff', color: v.hidden ? '#059669' : '#4b5563', fontSize: '0.78rem', cursor: 'pointer' }}
+                          >
+                            {v.hidden ? '표시하기' : '숨김'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 프로젝트 관리 카드 */}
+                <div style={{ backgroundColor: '#fff', padding: '20px', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.05)' }}>
+                  <h3 style={{ margin: '0 0 14px 0', fontSize: '1rem', color: '#111827' }}>🚢 프로젝트 목록 관리</h3>
+                  <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+                    <input
+                      type="text"
+                      value={newProjectName}
+                      onChange={(e) => setNewProjectName(e.target.value)}
+                      placeholder="새 프로젝트명 (예: QATAR GAS)"
+                      style={{ flex: 1, padding: '8px 10px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '0.85rem' }}
+                    />
+                    <button
+                      onClick={async () => {
+                        const name = newProjectName.trim().toUpperCase();
+                        if (!name) return;
+                        if (projectList.some(p => p.name === name)) return alert('이미 등록된 프로젝트입니다.');
+                        const updated = [...projectList, { name, hidden: false }];
+                        setProjectList(updated);
+                        setNewProjectName('');
+                        await saveMasterSettings(vendorList, vendorStyles, updated);
+                      }}
+                      style={{ padding: '8px 14px', borderRadius: '6px', border: 'none', backgroundColor: '#1b4332', color: '#fff', fontSize: '0.85rem', cursor: 'pointer' }}
+                    >
+                      + 추가
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '460px', overflowY: 'auto' }}>
+                    {projectList.map((p, idx) => (
+                      <div key={p.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', borderRadius: '8px', border: '1px solid #e5e7eb', opacity: p.hidden ? 0.5 : 1, backgroundColor: p.hidden ? '#f9fafb' : '#fff' }}>
+                        <span style={{ fontSize: '0.85rem', fontWeight: '500', color: '#1f2937', textDecoration: p.hidden ? 'line-through' : 'none' }}>
+                          {p.name}
+                        </span>
+                        <button
+                          onClick={async () => {
+                            const updated = projectList.map((item, i) => i === idx ? { ...item, hidden: !item.hidden } : item);
+                            setProjectList(updated);
+                            await saveMasterSettings(vendorList, vendorStyles, updated);
+                          }}
+                          style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #d1d5db', backgroundColor: p.hidden ? '#ecfdf5' : '#fff', color: p.hidden ? '#059669' : '#4b5563', fontSize: '0.78rem', cursor: 'pointer' }}
+                        >
+                          {p.hidden ? '표시하기' : '숨김'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : currentTab === 'register' ? (
           <>
             <header style={styles.topHeader}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
